@@ -3,16 +3,28 @@ interface Env {
   DB: D1Database;
 }
 
+interface UserRow {
+  id: number;
+  username: string;
+  email: string;
+  password_hash: string;
+}
+
+// ====== CORS ======
+// Для теста оставь '*'. Для продакшена замени на точный origin GitHub Pages,
+// например 'https://USERNAME.github.io'.
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Max-Age': '86400',
+};
+
 // ====== Утилиты ======
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
-      'access-control-allow-headers': 'content-type',
-      'access-control-allow-methods': 'POST, GET, OPTIONS',
-    },
+    headers: { 'content-type': 'application/json; charset=utf-8', ...CORS_HEADERS },
   });
 }
 
@@ -28,7 +40,7 @@ function fromHex(hex: string): Uint8Array {
   return out;
 }
 
-// ====== Хеширование пароля (PBKDF2, встроено в Workers) ======
+// ====== Хеширование пароля (PBKDF2) ======
 const ITERATIONS = 100_000;
 
 async function hashPassword(password: string): Promise<string> {
@@ -104,19 +116,16 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
     return json({
       ok: true,
       user: { id: result.meta.last_row_id, username, email },
-    });
+    }, 201);
   } catch (e) {
     const msg = String(e);
     if (msg.includes('UNIQUE')) {
-      if (msg.toLowerCase().includes('email')) {
-        return json({ error: 'Эта почта уже зарегистрирована' }, 409);
-      }
-      if (msg.toLowerCase().includes('username')) {
-        return json({ error: 'Это имя уже занято' }, 409);
-      }
+      const lower = msg.toLowerCase();
+      if (lower.includes('email')) return json({ error: 'Эта почта уже зарегистрирована' }, 409);
+      if (lower.includes('username')) return json({ error: 'Это имя уже занято' }, 409);
       return json({ error: 'Пользователь уже существует' }, 409);
     }
-    return json({ error: 'Ошибка сервера', details: msg }, 500);
+    return json({ error: 'Ошибка сервера' }, 500);
   }
 }
 
@@ -136,9 +145,8 @@ async function handleLogin(req: Request, env: Env): Promise<Response> {
 
   const row = await env.DB.prepare(
     'SELECT id, username, email, password_hash FROM Users WHERE email = ? OR username = ? LIMIT 1'
-  ).bind(login.toLowerCase(), login).first<any>();
+  ).bind(login.toLowerCase(), login).first<UserRow>();
 
-  // Одинаковый ответ для «нет пользователя» и «неверный пароль» — защита от перебора
   if (!row) return json({ error: 'Неверный логин или пароль' }, 401);
 
   const ok = await verifyPassword(password, row.password_hash);
@@ -155,14 +163,14 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    // Preflight
     if (request.method === 'OPTIONS') {
-      return new Response(null, {
-        headers: {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'content-type',
-          'access-control-allow-methods': 'POST, GET, OPTIONS',
-        },
-      });
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    // Healthcheck
+    if (url.pathname === '/' && request.method === 'GET') {
+      return json({ ok: true, service: 'auth-api' });
     }
 
     if (url.pathname === '/api/register' && request.method === 'POST') {
@@ -172,49 +180,10 @@ export default {
       return handleLogin(request, env);
     }
     if (url.pathname === '/api/me' && request.method === 'GET') {
-      // Заглушка — полноценную защиту сделаем через сессии/куки позже
+      // Заглушка — полноценную сессию подключим позже
       return json({ ok: false, error: 'Not implemented' }, 501);
     }
 
-    return new Response('Not found', { status: 404 });
-  },
-};
-
-// Разрешаем запросы с вашего фронтенда
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': 'https://vito-laffey.jajobinks480.workers.dev', // или '*' для теста
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
-
-export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-
-    // 1. Preflight — отвечаем 204 и CORS-заголовками
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-
-    // 2. Регистрация
-    if (url.pathname === '/api/register' && request.method === 'POST') {
-      try {
-        const data = await request.json();
-        // ... ваша логика с БД ...
-
-        return new Response(JSON.stringify({ ok: true }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
-        });
-      } catch (e) {
-        return new Response(JSON.stringify({ error: e.message }), {
-          status: 500,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
-        });
-      }
-    }
-
-    // 3. Всё остальное
-    return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
+    return json({ error: 'Not found' }, 404);
   },
 };
