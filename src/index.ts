@@ -179,3 +179,42 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 };
+
+// Разрешаем запросы с вашего фронтенда
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': 'https://vito-laffey.jajobinks480.workers.dev', // или '*' для теста
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    // 1. Preflight — отвечаем 204 и CORS-заголовками
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    // 2. Регистрация
+    if (url.pathname === '/api/register' && request.method === 'POST') {
+      try {
+        const data = await request.json();
+        // ... ваша логика с БД ...
+
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: e.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        });
+      }
+    }
+
+    // 3. Всё остальное
+    return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
+  },
+};
