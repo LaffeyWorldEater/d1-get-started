@@ -17,54 +17,7 @@
       "database_id": "590ea45c-23c5-4c69-a6c3-5691b7023dfa"
     }
   ]
-// GET /api/me — заменить заглушку
-if (path === '/api/me' && request.method === 'GET') {
-  if (!me) return json({ error: 'Unauthorized' }, 401);
-  return json({ id: me.id, username: me.username, email: me.email });
-}
 
-// GET /api/users — список всех, кроме себя, с поиском ?q=
-if (path === '/api/users' && request.method === 'GET') {
-  if (!me) return json({ error: 'Unauthorized' }, 401);
-  const q = (url.searchParams.get('q') || '').trim().toLowerCase();
-  let sql = 'SELECT id, username, email FROM users WHERE id != ?';
-  const params = [me.id];
-  if (q) {
-    sql += ' AND (LOWER(username) LIKE ? OR LOWER(email) LIKE ?)';
-    params.push('%' + q + '%', '%' + q + '%');
-  }
-  sql += ' ORDER BY username LIMIT 100';
-  const { results } = await env.DB.prepare(sql).bind(...params).all();
-  return json(results);
-}
-
-// GET /api/messages/:peerId
-const m = path.match(/^\/api\/messages\/(\d+)$/);
-if (m && request.method === 'GET') {
-  if (!me) return json({ error: 'Unauthorized' }, 401);
-  const peer = parseInt(m[1], 10);
-  const { results } = await env.DB.prepare(
-    `SELECT id, sender_id, receiver_id, text, created_at
-       FROM messages
-      WHERE (sender_id = ? AND receiver_id = ?)
-         OR (sender_id = ? AND receiver_id = ?)
-      ORDER BY created_at ASC`
-  ).bind(me.id, peer, peer, me.id).all();
-  return json(results);
-}
-
-// POST /api/messages
-if (path === '/api/messages' && request.method === 'POST') {
-  if (!me) return json({ error: 'Unauthorized' }, 401);
-  const body = await request.json();
-  const receiver_id = parseInt(body.receiver_id, 10);
-  const text = String(body.text || '').trim();
-  if (!receiver_id || !text) return json({ error: 'Bad request' }, 400);
-  await env.DB.prepare(
-    'INSERT INTO messages (sender_id, receiver_id, text, created_at) VALUES (?, ?, ?, ?)'
-  ).bind(me.id, receiver_id, text, new Date().toISOString()).run();
-  return json({ ok: true });
-}
 	/**
 	 * Smart Placement
 	 * Docs: https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
